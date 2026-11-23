@@ -17,6 +17,26 @@ extension FileManager {
         }
     }
 
+    /// Copies `source` to a temporary sibling of `destination` and then swaps
+    /// it into place. An interrupted copy therefore cannot leave an existing
+    /// framework installation broken.
+    func replaceItemAtomically(at destination: URL, with source: URL) throws {
+        let temp = destination.deletingLastPathComponent()
+            .appendingPathComponent(".\(destination.lastPathComponent).tmp-\(UUID().uuidString)")
+        try copyItem(at: source, to: temp)
+        defer { try? removeItem(at: temp) }
+        if fileExists(atPath: destination.path) {
+            do {
+                _ = try replaceItemAt(destination, withItemAt: temp)
+            } catch {
+                try removeItem(at: destination)
+                try moveItem(at: temp, to: destination)
+            }
+        } else {
+            try moveItem(at: temp, to: destination)
+        }
+    }
+
     func isSymbolicLink(at url: URL) -> Bool {
         do {
             let attributes = try self.attributesOfItem(atPath: url.path)

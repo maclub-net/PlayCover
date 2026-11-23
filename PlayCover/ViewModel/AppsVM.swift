@@ -13,9 +13,11 @@ class AppsVM: ObservableObject {
 
     private init() {
         try? AppsVM.ensureBaseDirectoriesExist()
-        PlayTools.installOnSystem()
-        MarketplaceKit.installOnSystem()
-        DeclaredAgeRangeKit.installOnSystem()
+        if !CLIContext.isCLI {
+            PlayTools.installOnSystemInBackground()
+            MarketplaceKit.installOnSystemInBackground()
+            DeclaredAgeRangeKit.installOnSystemInBackground()
+        }
         fetchApps()
     }
 

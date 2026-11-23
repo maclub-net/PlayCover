@@ -19,28 +19,18 @@ struct PlayToolsInstallCommand: ParsableCommand {
 
     func run() throws {
         CLIOut.line("Installing PlayTools...")
-        PlayTools.installOnSystem()
-
-        var installed = false
         CLIContext.waitForCompletion { done in
             Task {
-                for _ in 0..<600 {
-                    if (try? PlayTools.isInstalled()) == true {
-                        installed = true
-                        done()
-                        return
-                    }
-                    try? await Task.sleep(nanoseconds: 100_000_000)
-                }
+                await PlayTools.installOnSystem()
                 done()
             }
         }
 
-        if installed {
+        if (try? PlayTools.isInstalled()) == true {
             CLIOut.line("PlayTools installed")
             CLIOut.exit(.success)
         } else {
-            CLIOut.error("Timed out waiting for PlayTools installation")
+            CLIOut.error("PlayTools installation failed")
             CLIOut.exit(.generalError)
         }
     }

@@ -43,6 +43,17 @@ struct InstallCommand: ParsableCommand {
             CLIOut.exit(.badArguments)
         }
 
+        // CLI mode skips the background installation in AppsVM, so make sure
+        // PlayTools is on disk before the IPA references it.
+        if !noPlayTools {
+            CLIContext.waitForCompletion { done in
+                Task {
+                    await PlayTools.installOnSystem()
+                    done()
+                }
+            }
+        }
+
         var resultURL: URL?
         CLIContext.waitForCompletion { done in
             Installer.install(ipaUrl: url, export: false) { finalURL in
