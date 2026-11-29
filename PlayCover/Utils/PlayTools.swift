@@ -45,31 +45,30 @@ class PlayTools {
         return playCoverPath
     }
 
-    static func installOnSystem() {
-        Task(priority: .background) {
-            do {
-                Log.shared.log("Installing PlayTools")
+    static func installOnSystem() async {
+        do {
+            Log.shared.log("Installing PlayTools")
 
-                // Check if Frameworks folder exists, if not, create it
-                if !FileManager.default.fileExists(atPath: frameworksURL.path) {
-                    try FileManager.default.createDirectory(
-                        atPath: frameworksURL.path,
-                        withIntermediateDirectories: true,
-                        attributes: [:])
-                }
-
-                // Check if a version of PlayTools is already installed, if so remove it
-                FileManager.default.delete(at: URL(fileURLWithPath: playToolsFramework.path))
-
-                // Install version of PlayTools bundled with PlayCover
-                Log.shared.log("Copying PlayTools to Frameworks")
-                if FileManager.default.fileExists(atPath: playToolsFramework.path) {
-                    try FileManager.default.removeItem(at: playToolsFramework)
-                }
-                try FileManager.default.copyItem(at: bundledPlayToolsFramework, to: playToolsFramework)
-            } catch {
-                Log.shared.error(error)
+            // Check if Frameworks folder exists, if not, create it
+            if !FileManager.default.fileExists(atPath: frameworksURL.path) {
+                try FileManager.default.createDirectory(
+                    atPath: frameworksURL.path,
+                    withIntermediateDirectories: true,
+                    attributes: [:])
             }
+
+            // Install version of PlayTools bundled with PlayCover
+            Log.shared.log("Copying PlayTools to Frameworks")
+            try FileManager.default.replaceItemAtomically(at: playToolsFramework,
+                                                          with: bundledPlayToolsFramework)
+        } catch {
+            Log.shared.error(error)
+        }
+    }
+
+    static func installOnSystemInBackground() {
+        Task(priority: .background) {
+            await installOnSystem()
         }
     }
 

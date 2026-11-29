@@ -7,6 +7,7 @@
 
 import SwiftUI
 import DataCache
+import UniformTypeIdentifiers
 
 enum BlockingTask {
     case none, playTools, introspection, iosFrameworks, applicationCategoryType
@@ -25,6 +26,7 @@ struct AppSettingsView: View {
     @State var appIcon: NSImage?
     @State var hasPlayTools: Bool?
     @State var hasAlias: Bool?
+    @State var selectedTab = 0
 
     @State private var currentTask = BlockingTask.none
     @State private var cache = DataCache.instance
@@ -75,16 +77,18 @@ struct AppSettingsView: View {
                 appIcon = cache.readImage(forKey: viewModel.app.info.bundleIdentifier)
             }
 
-            TabView {
+            TabView(selection: $selectedTab) {
                 KeymappingView(settings: $viewModel.settings)
                     .tabItem {
                         Text("settings.tab.km")
                     }
+                    .tag(0)
                     .disabled(!(hasPlayTools ?? true))
                 GraphicsView(settings: $viewModel.settings)
                     .tabItem {
                         Text("settings.tab.graphics")
                     }
+                    .tag(1)
                     .disabled(!(hasPlayTools ?? true))
                 BypassesView(settings: $viewModel.settings,
                              hasPlayTools: $hasPlayTools,
@@ -93,6 +97,7 @@ struct AppSettingsView: View {
                     .tabItem {
                         Text("settings.tab.bypasses")
                     }
+                    .tag(2)
                     .disabled(!(hasPlayTools ?? true))
                 MiscView(settings: $viewModel.settings,
                          closeView: $closeView,
@@ -104,13 +109,36 @@ struct AppSettingsView: View {
                     .tabItem {
                         Text("settings.tab.misc")
                     }
+                    .tag(3)
+                ExtrasView(settings: $viewModel.settings.extraSettings,
+                           app: viewModel.app)
+                   .tabItem {
+                       Text("settings.tab.extras")
+                   }
+                   .tag(4)
+                   .disabled(!(hasPlayTools ?? true))
                 InfoView(info: viewModel.app.info, hasPlayTools: (hasPlayTools ?? true))
                     .tabItem {
                         Text("settings.tab.info")
                     }
+                    .tag(5)
             }
             .frame(minWidth: 500, minHeight: 250)
             HStack {
+                if #available(macOS 27.0, *) {
+                    Button {
+                        selectedTab = max(selectedTab - 1, 0)
+                    } label: {
+                        Image(systemName: "chevron.left")
+                    }
+                    .disabled(selectedTab == 0)
+                    Button {
+                        selectedTab = min(selectedTab + 1, 5)
+                    } label: {
+                        Image(systemName: "chevron.right")
+                    }
+                    .disabled(selectedTab == 5)
+                }
                 Spacer()
                 Button("settings.resetSettings") {
                     resetSettingsCompletedAlert.toggle()
@@ -226,6 +254,7 @@ struct GraphicsView: View {
                         Text("iPad Pro (12.9-inch) (5th gen) | M1 | 8GB").tag("iPad13,8")
                         Text("iPad Pro (12.9-inch) (6th gen) | M2 | 8GB").tag("iPad14,5")
                         Text("iPad Pro (13-inch) (7th gen) | M4 | 8GB").tag("iPad16,6")
+                        Text("iPad Pro (13-inch) (8th gen) | M5 | 16GB").tag("iPad17,4")
                         Divider()
                         Text("iPhone 13 Pro Max | A15 | 6GB").tag("iPhone14,3")
                         Text("iPhone 14 Pro Max | A16 | 6GB").tag("iPhone15,3")
@@ -332,11 +361,10 @@ struct GraphicsView: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .trailing)
                     } else if settings.settings.resolution == 1 {
-                        let width = Int(NSScreen.main?.frame.width ?? 1920)
-                        let height = getHeightForNotch(width, Int(NSScreen.main?.frame.height ?? 1080))
+                        let resolution = AppSettings.autoResolution()
                         Text("settings.text.detectedResolution")
                         Spacer()
-                        Text("\(width) x \(height)")
+                        Text("\(resolution.width) x \(resolution.height)")
                     } else {
                         Spacer()
                     }
@@ -437,8 +465,9 @@ struct GraphicsView: View {
         switch settings.settings.resolution {
         // Adaptive resolution = Auto
         case 1:
-            width = Int(NSScreen.main?.frame.width ?? 1920)
-            height = getHeightForNotch(width, Int(NSScreen.main?.frame.height ?? 1080))
+            let resolution = AppSettings.autoResolution()
+            width = resolution.width
+            height = resolution.height
         // Adaptive resolution = 1080p
         case 2:
             height = 1080
@@ -489,16 +518,6 @@ struct GraphicsView: View {
         }
         return (height / heightRatio) * widthRatio
     }
-    func getHeightForNotch(_ width: Int, _ height: Int) -> Int {
-        let wFloat = Float(width)
-        let hFloat = Float(height)
-        if NSScreen.hasNotch() && (hFloat/wFloat)*16.0 > 10.3 && (hFloat/wFloat)*16.0 < 10.4 {
-            return Int((wFloat / 16) * 10)
-        } else {
-            return Int(height)
-        }
-    }
-
     func setAspectRatioForResizableWindow() {
         var widthRatio = 0
         var heightRatio = 0
@@ -909,6 +928,882 @@ struct CustomDylibView: View {
         }
     }
 
+}
+
+// swiftlint:disable:next type_body_length
+struct ExtrasView: View {
+    @Binding var settings: ExtraAppSettingsData
+    var app: PlayApp
+    @State var overriddenKeys: Set<String> = []
+    @State var showAllOptions = false
+    @State var hasAppSpecificOptions = false
+    @State var bypassEntitlementsCheck = false
+    @State var preventGoogleMeasurementWriteFiles = false
+    @State var preferredLanguageEN = false
+    @State var preferredLanguageJP = false
+
+    func shouldShow(_ key: String, _ enabled: Bool) -> Bool {
+        showAllOptions || enabled || overriddenKeys.contains(key)
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack {
+                HStack {
+                    Toggle("settings.toggle.enableCustomCursor", isOn: $settings.enableCustomCursor)
+                    Spacer()
+                }
+                if settings.enableCustomCursor {
+                    Spacer().frame(height: 16)
+                    CursorSettingView(bundleID: app.info.bundleIdentifier, setting: $settings)
+                }
+
+                if settings.enableCustomCursor || showAllOptions {
+                    Spacer().frame(height: 16)
+                }
+
+                if showAllOptions {
+                    HStack {
+                        Text("settings.text.extras.general").bold()
+                        Spacer()
+                    }
+                }
+                if app.settings.settings.resolution == 6 {
+                    if shouldShow("enableAutoRotate", settings.enableAutoRotate) {
+                        HStack {
+                            Toggle("settings.toggle.enableAutoRotate",
+                                   isOn: $settings.enableAutoRotate)
+                            .help("settings.toggle.enableAutoRotate.help")
+                            Spacer()
+                        }
+                    }
+                }
+                HStack {
+                    Toggle("settings.toggle.fixWeirdWindowFocusState",
+                           isOn: $settings.ignoreClicksWhenNotFocused)
+                        .help("settings.toggle.fixWeirdWindowFocusState.help")
+                    Spacer()
+                }
+                HStack {
+                    Toggle("settings.toggle.fixFirstLaunchClickCrash",
+                           isOn: $settings.useNewHitTestMethodWhenNilWindow)
+                    Spacer()
+                }
+                HStack {
+                    Toggle("settings.toggle.fixPlayChainMatchLimit",
+                           isOn: $settings.fixPlayChainMatchLimit)
+                        .help("settings.toggle.fixPlayChainMatchLimit.help")
+                    Spacer()
+                }
+                if shouldShow("fixPlayChainAccessGroup", settings.fixPlayChainAccessGroup) {
+                    HStack {
+                        Toggle("settings.toggle.fixPlayChainAccessGroup",
+                               isOn: $settings.fixPlayChainAccessGroup)
+                        Spacer()
+                    }
+                }
+                if shouldShow("fixPlayChainSecKey", settings.fixPlayChainSecKey) {
+                    HStack {
+                        Toggle("settings.toggle.fixPlayChainSecKey",
+                               isOn: $settings.fixPlayChainSecKey)
+                        Spacer()
+                    }
+                }
+                if shouldShow("fixPlayChainGenKeyPair", settings.fixPlayChainGenKeyPair) {
+                    HStack {
+                        Toggle("settings.toggle.fixPlayChainGenKeyPair",
+                               isOn: $settings.fixPlayChainGenKeyPair)
+                        Spacer()
+                    }
+                }
+                if shouldShow("fixPlayChainCreateKey", settings.fixPlayChainCreateKey) {
+                    HStack {
+                        Toggle("settings.toggle.fixPlayChainCreateKey",
+                               isOn: $settings.fixPlayChainCreateKey)
+                        Spacer()
+                    }
+                }
+                if shouldShow("playChainConvertDataToString", settings.playChainConvertDataToString) {
+                    HStack {
+                        Toggle("settings.toggle.playChainConvertDataToString",
+                               isOn: $settings.playChainConvertDataToString)
+                        .help("settings.toggle.playChainConvertDataToString.help")
+                        Spacer()
+                    }
+                }
+                if shouldShow("fixAvailableMemoryValue", settings.fixAvailableMemoryValue) {
+                    HStack {
+                        Toggle("settings.toggle.fixAvailableMemoryValue",
+                               isOn: $settings.fixAvailableMemoryValue)
+                        .help("settings.toggle.fixAvailableMemoryValue.help")
+                        Spacer()
+                    }
+                }
+                if showAllOptions || preferredLanguageEN {
+                    HStack {
+                        Toggle("settings.toggle.preferredLanguageEN", isOn: Binding(
+                            get: { preferredLanguageEN },
+                            set: {
+                                if $0 {
+                                    preferredLanguageEN = true
+                                    preferredLanguageJP = false
+                                    settings.preferredLanguage = "en"
+                                } else {
+                                    preferredLanguageEN = false
+                                    settings.preferredLanguage = ""
+                                    resetPreferredLanguage()
+                                }
+                            }
+                        ))
+                        Spacer()
+                    }
+                }
+                if showAllOptions || preferredLanguageJP {
+                    HStack {
+                        Toggle("settings.toggle.preferredLanguageJP", isOn: Binding(
+                            get: { preferredLanguageJP },
+                            set: {
+                                if $0 {
+                                    preferredLanguageJP = true
+                                    preferredLanguageEN = false
+                                    settings.preferredLanguage = "ja"
+                                } else {
+                                    preferredLanguageJP = false
+                                    settings.preferredLanguage = ""
+                                    resetPreferredLanguage()
+                                }
+                            }
+                        ))
+                        Spacer()
+                    }
+                }
+                if shouldShow("createMetalCacheSymlink", settings.createMetalCacheSymlink) {
+                    HStack {
+                        Toggle("settings.toggle.createMetalCacheSymlink",
+                               isOn: $settings.createMetalCacheSymlink)
+                            .help("settings.toggle.createMetalCacheSymlink.help")
+                        Spacer()
+                    }
+                }
+                if shouldShow("disableAllAlertDialogs", settings.disableAllAlertDialogs) {
+                    HStack {
+                        Toggle("settings.toggle.disableAllAlertDialogs",
+                               isOn: $settings.disableAllAlertDialogs)
+                        Spacer()
+                    }
+                }
+                if shouldShow("forceQuitAppOnClose", settings.forceQuitAppOnClose) {
+                    HStack {
+                        Toggle("settings.toggle.forceQuitAppOnClose",
+                               isOn: $settings.forceQuitAppOnClose)
+                        .help("settings.toggle.forceQuitAppOnClose.help")
+                        Spacer()
+                    }
+                }
+
+                if showAllOptions {
+                    Spacer().frame(height: 16)
+                    HStack {
+                        Text("settings.text.extras.inputs").bold()
+                        Spacer()
+                    }
+                }
+                if shouldShow("webViewSmartTextInput", settings.webViewSmartTextInput) {
+                    HStack {
+                        Toggle("settings.toggle.webViewSmartTextInput",
+                               isOn: $settings.webViewSmartTextInput)
+                        .help("settings.toggle.webViewSmartTextInput.help")
+                        Spacer()
+                    }
+                }
+                if shouldShow("preventKeyboardBeepSound", settings.preventKeyboardBeepSound) {
+                    HStack {
+                        Toggle("settings.toggle.preventKeyboardBeepSound",
+                               isOn: $settings.preventKeyboardBeepSound)
+                        Spacer()
+                    }
+                }
+                if shouldShow("clearLastTouchesWhenEnterTextInput",
+                              settings.clearLastTouchesWhenEnterTextInput) {
+                    HStack {
+                        Toggle("settings.toggle.clearLastTouchesWhenEnterTextInput",
+                               isOn: $settings.clearLastTouchesWhenEnterTextInput)
+                            .help("settings.toggle.clearLastTouchesWhenEnterTextInput.help")
+                        Spacer()
+                    }
+                }
+                if shouldShow("delayKeymapInitialization", settings.delayKeymapInitialization) {
+                    HStack {
+                        Toggle("settings.toggle.delayKeymapInitialization",
+                               isOn: $settings.delayKeymapInitialization)
+                        Spacer()
+                    }
+                }
+                if shouldShow("useNewHitTestMethodAlways", settings.useNewHitTestMethodAlways) {
+                    HStack {
+                        Toggle("settings.toggle.useNewHitTestMethodAlways",
+                               isOn: $settings.useNewHitTestMethodAlways)
+                            .help("settings.toggle.useNewHitTestMethodAlways.help")
+                        Spacer()
+                    }
+                }
+                if shouldShow("useBuiltinPointerLock", settings.useBuiltinPointerLock) {
+                    HStack {
+                        Toggle("settings.toggle.useBuiltinPointerLock",
+                               isOn: $settings.useBuiltinPointerLock)
+                            .help("settings.toggle.useBuiltinPointerLock.help")
+                        Spacer()
+                    }
+                }
+                if shouldShow("supportMultipleMice", settings.supportMultipleMice) {
+                    HStack {
+                        Toggle("settings.toggle.supportMultipleMice",
+                               isOn: $settings.supportMultipleMice)
+                        Spacer()
+                    }
+                }
+                if shouldShow("disableBuiltinKeyboard", settings.disableBuiltinKeyboard) {
+                    HStack {
+                        Toggle("settings.toggle.disableBuiltinKeyboard",
+                               isOn: $settings.disableBuiltinKeyboard)
+                        Spacer()
+                    }
+                }
+                if shouldShow("disableBuiltinGamepad", settings.disableBuiltinGamepad) {
+                    HStack {
+                        Toggle("settings.toggle.disableBuiltinGamepad",
+                               isOn: $settings.disableBuiltinGamepad)
+                        Spacer()
+                    }
+                }
+
+                if app.info.isUnityEngine {
+                    if showAllOptions {
+                        Spacer().frame(height: 16)
+                        HStack {
+                            Text("settings.text.extras.unityEngine").bold()
+                            Spacer()
+                        }
+                    }
+                    HStack {
+                        Toggle("settings.toggle.unityEngineFixKeyboardInput",
+                               isOn: $settings.unityEngineFixKeyboardInput)
+                            .help("settings.toggle.unityEngineFixKeyboardInput.help")
+                        Spacer()
+                    }
+                    if shouldShow("unityEngineForceLandscape", settings.unityEngineForceLandscape) {
+                        HStack {
+                            Toggle("settings.toggle.unityEngineForceLandscape",
+                                   isOn: $settings.unityEngineForceLandscape)
+                            .help("settings.toggle.unityEngineForceLandscape.help")
+                            Spacer()
+                        }
+                    }
+                    if shouldShow("unityEngineDisableOrientationCheck",
+                                  settings.unityEngineDisableOrientationCheck) {
+                        HStack {
+                            Toggle("settings.toggle.unityEngineDisableOrientationCheck",
+                                   isOn: $settings.unityEngineDisableOrientationCheck)
+                            .help("settings.toggle.unityEngineDisableOrientationCheck.help")
+                            Spacer()
+                        }
+                    }
+                    if shouldShow("unityEngineDisableAROverlayTouches",
+                                  settings.unityEngineDisableAROverlayTouches) {
+                        HStack {
+                            Toggle("settings.toggle.unityEngineDisableAROverlayTouches",
+                                   isOn: $settings.unityEngineDisableAROverlayTouches)
+                            .help("settings.toggle.unityEngineDisableAROverlayTouches.help")
+                            Spacer()
+                        }
+                    }
+                    if shouldShow("unityEngineFixAutoRotate", settings.unityEngineFixAutoRotate) {
+                        HStack {
+                            Toggle("settings.toggle.unityEngineFixAutoRotate",
+                                   isOn: $settings.unityEngineFixAutoRotate)
+                            Spacer()
+                        }
+                    }
+                }
+
+                if app.info.isUnrealEngine {
+                    if showAllOptions {
+                        Spacer().frame(height: 16)
+                        HStack {
+                            Text("settings.text.extras.unrealEngine").bold()
+                            Spacer()
+                        }
+                    }
+                    HStack {
+                        Toggle("settings.toggle.unrealEngineFixFilePath",
+                               isOn: $settings.unrealEngineFixFilePath)
+                            .help("settings.toggle.unrealEngineFixFilePath.help")
+                        Spacer()
+                    }
+                    HStack {
+                        Toggle("settings.toggle.unrealEngineSetScaleFactor", isOn: $settings.unrealEngineSetScaleFactor)
+                            .help("settings.toggle.unrealEngineSetScaleFactor.help")
+                        Spacer()
+                    }
+                    if shouldShow("enhanceBuiltinMouse", settings.enhanceBuiltinMouse) {
+                        HStack {
+                            Toggle("settings.toggle.enhanceBuiltinMouse",
+                                   isOn: $settings.enhanceBuiltinMouse)
+                            .help("settings.toggle.enhanceBuiltinMouse.help")
+                            Spacer()
+                        }
+                    }
+                    if shouldShow("unrealEngineSmartTextInput", settings.unrealEngineSmartTextInput) {
+                        HStack {
+                            Toggle("settings.toggle.unrealEngineSmartTextInput",
+                                   isOn: $settings.unrealEngineSmartTextInput)
+                            .help("settings.toggle.unrealEngineSmartTextInput.help")
+                            Spacer()
+                        }
+                    }
+                    if shouldShow("unrealEngineBypassEntitlementsCheck", bypassEntitlementsCheck) {
+                        HStack {
+                            Toggle("settings.toggle.unrealEngineBypassEntitlementsCheck",
+                                   isOn: $bypassEntitlementsCheck)
+                                .help("settings.toggle.unrealEngineBypassEntitlementsCheck.help")
+                            Spacer()
+                        }
+                    }
+                }
+
+                if app.info.isNeoXEngine {
+                    if showAllOptions {
+                        Spacer().frame(height: 16)
+                        HStack {
+                            Text("settings.text.extras.neoxEngine").bold()
+                            Spacer()
+                        }
+                    }
+                    HStack {
+                        Toggle("settings.toggle.neoxEngineFixFilePath",
+                               isOn: $settings.neoxEngineFixFilePath)
+                            .help("settings.toggle.neoxEngineFixFilePath.help")
+                        Spacer()
+                    }
+                }
+
+                if showAllOptions {
+                    Spacer().frame(height: 16)
+                    HStack {
+                        Text("settings.text.extras.services").bold()
+                        Spacer()
+                    }
+                }
+                if shouldShow("preloadAppTrackingFramework", settings.preloadAppTrackingFramework) {
+                    HStack {
+                        Toggle("settings.toggle.preloadAppTrackingFramework",
+                               isOn: $settings.preloadAppTrackingFramework)
+                        .help("settings.toggle.preloadAppTrackingFramework.help")
+                        Spacer()
+                    }
+                }
+                if shouldShow("skipGameCenterLogin", settings.skipGameCenterLogin) {
+                    HStack {
+                        Toggle("settings.toggle.skipGameCenterLogin",
+                               isOn: $settings.skipGameCenterLogin)
+                        .help("settings.toggle.skipGameCenterLogin.help")
+                        Spacer()
+                    }
+                }
+                if shouldShow("skipAppleSignInStateCheck", settings.skipAppleSignInStateCheck) {
+                    HStack {
+                        Toggle("settings.toggle.skipAppleSignInStateCheck",
+                               isOn: $settings.skipAppleSignInStateCheck)
+                        Spacer()
+                    }
+                }
+                if shouldShow("weLinkCloudGameForceTouchMode", settings.weLinkCloudGameForceTouchMode) {
+                    HStack {
+                        Toggle("settings.toggle.weLinkCloudGameForceTouchMode",
+                               isOn: $settings.weLinkCloudGameForceTouchMode)
+                        Spacer()
+                    }
+                }
+                if shouldShow("forceWebViewUseMobileContentMode", settings.forceWebViewUseMobileContentMode) {
+                    HStack {
+                        Toggle("settings.toggle.forceWebViewUseMobileContentMode",
+                               isOn: $settings.forceWebViewUseMobileContentMode)
+                        .help("settings.toggle.forceWebViewUseMobileContentMode.help")
+                        Spacer()
+                    }
+                }
+                if shouldShow("preventGoogleMeasurementWriteFiles", preventGoogleMeasurementWriteFiles) {
+                    HStack {
+                        Toggle("settings.toggle.preventGoogleMeasurementWriteFiles",
+                               isOn: $preventGoogleMeasurementWriteFiles)
+                        .help("settings.toggle.preventGoogleMeasurementWriteFiles.help")
+                        Spacer()
+                    }
+                }
+                if shouldShow("disableCriWareSonicSync", settings.disableCriWareSonicSync) {
+                    HStack {
+                        Toggle("settings.toggle.disableCriWareSonicSync",
+                               isOn: $settings.disableCriWareSonicSync)
+                        .help("settings.toggle.disableCriWareSonicSync.help")
+                        Spacer()
+                    }
+                }
+                if shouldShow("bypassOnDemandResources", settings.bypassOnDemandResources) {
+                    HStack {
+                        Toggle("settings.toggle.bypassOnDemandResources",
+                               isOn: $settings.bypassOnDemandResources)
+                            .help("settings.toggle.bypassOnDemandResources.help")
+                        Spacer()
+                    }
+                }
+                if app.info.isUnityEngine {
+                    if shouldShow("skipUsercentricsConsentBanner", settings.skipUsercentricsConsentBanner) {
+                        HStack {
+                            Toggle("settings.toggle.skipUsercentricsConsentBanner",
+                                   isOn: $settings.skipUsercentricsConsentBanner)
+                                .help("settings.toggle.skipUsercentricsConsentBanner.help")
+                            Spacer()
+                        }
+                    }
+                }
+
+                if showAllOptions {
+                    Spacer().frame(height: 16)
+                    HStack {
+                        Text("settings.text.extras.bypass").bold()
+                        Spacer()
+                    }
+                }
+                if shouldShow("bypassMCMetaPlistCheck", settings.bypassMCMetaPlistCheck) {
+                    HStack {
+                        Toggle("settings.toggle.bypassMCMetaPlistCheck",
+                               isOn: $settings.bypassMCMetaPlistCheck)
+                            .help("settings.toggle.bypassMCMetaPlistCheck.help")
+                        Spacer()
+                    }
+                }
+                if shouldShow("hideiOSAppOnMac", settings.hideiOSAppOnMac) {
+                    HStack {
+                        Toggle("settings.toggle.hideiOSAppOnMac",
+                               isOn: $settings.hideiOSAppOnMac)
+                        Spacer()
+                    }
+                }
+                if shouldShow("bypassUnknownDetectionA", settings.bypassUnknownDetectionA) {
+                    HStack {
+                        Toggle("settings.toggle.bypassDetectionA",
+                               isOn: $settings.bypassUnknownDetectionA)
+                        Spacer()
+                    }
+                }
+                if shouldShow("bypassDetectionB", settings.bypassDetectionB) {
+                    HStack {
+                        Toggle("settings.toggle.bypassDetectionB",
+                               isOn: $settings.bypassDetectionB)
+                        Spacer()
+                    }
+                }
+                if shouldShow("bypassDetectionC", settings.bypassDetectionC) {
+                    HStack {
+                        Toggle("settings.toggle.bypassDetectionC",
+                               isOn: $settings.bypassDetectionC)
+                        Spacer()
+                    }
+                }
+
+                if showAllOptions && hasAppSpecificOptions {
+                    Spacer().frame(height: 16)
+                    HStack {
+                        Text("settings.text.extras.appSpecific").bold()
+                        Spacer()
+                    }
+                }
+                if overriddenKeys.contains("forceUIViewLandscape") {
+                    HStack {
+                        Toggle("settings.toggle.forceUIViewLandscape",
+                               isOn: $settings.forceUIViewLandscape)
+                        Spacer()
+                    }
+                }
+                if overriddenKeys.contains("dontInterceptClicksInUIViews") {
+                    HStack {
+                        Toggle("settings.toggle.dontInterceptClicksInUIViews",
+                               isOn: $settings.dontInterceptClicksInUIViews)
+                        Spacer()
+                    }
+                }
+                if overriddenKeys.contains("disableINTLUtilsSwizzling") {
+                    HStack {
+                        Toggle("settings.toggle.disableINTLUtilsSwizzling",
+                               isOn: $settings.disableINTLUtilsSwizzling)
+                        .help("settings.toggle.disableINTLUtilsSwizzling.help")
+                        Spacer()
+                    }
+                }
+                if overriddenKeys.contains("jinChanChanFixMicrophone") {
+                    HStack {
+                        Toggle("settings.toggle.jinChanChanFixMicrophone",
+                               isOn: $settings.jinChanChanFixMicrophone)
+                        Spacer()
+                    }
+                }
+                if overriddenKeys.contains("racingMasterFixFilePath") {
+                    HStack {
+                        Toggle("settings.toggle.racingMasterFixFilePath",
+                               isOn: $settings.racingMasterFixFilePath)
+                        Spacer()
+                    }
+                }
+                if overriddenKeys.contains("fortniteFixNonMainThreadCrash") {
+                    HStack {
+                        Toggle("settings.toggle.fortniteFixNonMainThreadCrash",
+                               isOn: $settings.fortniteFixNonMainThreadCrash)
+                        Spacer()
+                    }
+                }
+                if overriddenKeys.contains("fortniteDisableOptionKey") {
+                    HStack {
+                        Toggle("settings.toggle.fortniteDisableOptionKey",
+                               isOn: $settings.fortniteDisableOptionKey)
+                        Spacer()
+                    }
+                }
+                if overriddenKeys.contains("nanaoriFixBuiltinMouseIssue") {
+                    HStack {
+                        Toggle("settings.toggle.nanaoriFixBuiltinMouseIssue",
+                               isOn: $settings.nanaoriFixBuiltinMouseIssue)
+                        Spacer()
+                    }
+                }
+                if overriddenKeys.contains("nikkeTTSMiniGameShowKeySettings") {
+                    HStack {
+                        Toggle("settings.toggle.nikkeTTSMiniGameShowKeySettings",
+                               isOn: $settings.nikkeTTSMiniGameShowKeySettings)
+                        Spacer()
+                    }
+                }
+                if overriddenKeys.contains("nikkeTTSMiniGameRemapRightShift") {
+                    HStack {
+                        Toggle("settings.toggle.nikkeTTSMiniGameRemapRightShift",
+                               isOn: $settings.nikkeTTSMiniGameRemapRightShift)
+                        Spacer()
+                    }
+                }
+                if overriddenKeys.contains("wowslegendsFixFilePath") {
+                    HStack {
+                        Toggle("settings.toggle.wowslegendsFixFilePath",
+                               isOn: $settings.wowslegendsFixFilePath)
+                        Spacer()
+                    }
+                }
+                if overriddenKeys.contains("duelLinksFixLoginIssue") {
+                    HStack {
+                        Toggle("settings.toggle.duelLinksFixLoginIssue",
+                               isOn: $settings.duelLinksFixLoginIssue)
+                        Spacer()
+                    }
+                }
+                if overriddenKeys.contains("minecraftFixKeyboardMouse") {
+                    HStack {
+                        Toggle("settings.toggle.minecraftFixKeyboardMouse",
+                               isOn: $settings.minecraftFixKeyboardMouse)
+                        Spacer()
+                    }
+                }
+                if overriddenKeys.contains("minecraftEnhanceScrollWheel") {
+                    HStack {
+                        Toggle("settings.toggle.minecraftEnhanceScrollWheel",
+                               isOn: $settings.minecraftEnhanceScrollWheel)
+                        Spacer()
+                    }
+                }
+                if overriddenKeys.contains("wuwaCloudGameFixMouseIssue") {
+                    HStack {
+                        Toggle("settings.toggle.wuwaCloudGameFixMouseIssue",
+                               isOn: $settings.wuwaCloudGameFixMouseIssue)
+                        Spacer()
+                    }
+                }
+                if overriddenKeys.contains("lordOfMysteriesLandscapeWebview") {
+                    HStack {
+                        Toggle("settings.toggle.lordOfMysteriesLandscapeWebview",
+                               isOn: $settings.lordOfMysteriesLandscapeWebview)
+                        Spacer()
+                    }
+                }
+
+                Spacer().frame(height: 16)
+                HStack {
+                    Button(!showAllOptions ? "settings.button.extras.showAllOptions" :
+                            "settings.button.extras.hideSomeOptions") {
+                        showAllOptions = !showAllOptions
+                    }
+                    Spacer()
+                }
+            }
+            .padding()
+        }
+        .task(priority: .userInitiated) {
+            bypassEntitlementsCheck = settings.unrealEngineBypassEntitlementsCheck
+            preventGoogleMeasurementWriteFiles = settings.preventGoogleMeasurmentWriteFiles
+
+            let preferredLanguage = settings.preferredLanguage
+            preferredLanguageEN = preferredLanguage == "en"
+            preferredLanguageJP = preferredLanguage == "ja"
+
+            let overrides = app.settings.loadOverrides()
+            self.overriddenKeys = Set(overrides.keys)
+
+            let appSpecificKeys = [
+                "forceUIViewLandscape",
+                "dontInterceptClicksInUIViews",
+                "disableINTLUtilsSwizzling",
+                "jinChanChanFixMicrophone",
+                "racingMasterFixFilePath",
+                "fortniteFixNonMainThreadCrash",
+                "fortniteDisableOptionKey",
+                "nanaoriFixBuiltinMouseIssue",
+                "nikkeTTSMiniGameShowKeySettings",
+                "nikkeTTSMiniGameRemapRightShift",
+                "wowslegendsFixFilePath",
+                "duelLinksFixLoginIssue",
+                "minecraftFixKeyboardMouse",
+                "minecraftEnhanceScrollWheel",
+                "wuwaCloudGameFixMouseIssue",
+                "lordOfMysteriesLandscapeWebview"
+            ]
+            self.hasAppSpecificOptions = appSpecificKeys.contains { self.overriddenKeys.contains($0) }
+        }
+        .onChange(of: bypassEntitlementsCheck) { _ in
+            settings.unrealEngineBypassEntitlementsCheck = bypassEntitlementsCheck
+            if bypassEntitlementsCheck {
+                app.copyEntitlementsAsEmbeddedMobileprovision()
+            } else {
+                app.deleteEmbeddedMobileprovision()
+            }
+        }
+        .onChange(of: preventGoogleMeasurementWriteFiles) { _ in
+            settings.preventGoogleMeasurmentWriteFiles = preventGoogleMeasurementWriteFiles
+            app.setGoogleMeasurementDirectoryReadOnly(preventGoogleMeasurementWriteFiles)
+        }
+    }
+
+    private func resetPreferredLanguage() {
+        do {
+            try Shell.resetPreferredLanguage(app.info.bundleIdentifier)
+        } catch {
+            Log.shared.error(error)
+        }
+    }
+}
+
+struct CursorSettingView: View {
+    let bundleID: String
+    @Binding var setting: ExtraAppSettingsData
+    @State var cursorImage: NSImage?
+    @State var cursorWidth = 32
+    @State var cursorHeight = 32
+    @State var cursorHotSpotX = 0
+    @State var cursorHotSpotY = 0
+    @State var showClearCursorAlert = false
+
+    var body: some View {
+        HStack {
+            if let image = cursorImage {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 4)
+                        .stroke(style: StrokeStyle(lineWidth: 2, dash: [10, 5]))
+                        .frame(width: 60, height: 60)
+                        .foregroundColor(Color(nsColor: .lightGray))
+                    Image(nsImage: image)
+                        .resizable()
+                        .frame(width: CGFloat(max(0, cursorWidth)), height: CGFloat(max(0, cursorHeight)))
+                        .scaledToFill()
+                        .overlay(
+                            Circle()
+                                .fill(Color.red)
+                                .frame(width: 6, height: 6)
+                                .position(x: CGFloat(cursorHotSpotX), y: CGFloat(-cursorHotSpotY)),
+                            alignment: .topLeading
+                        )
+                }
+                .frame(width: 60, height: 60)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    selectCursorImage()
+                }
+                .onDrop(of: [UTType.png], isTargeted: nil) { providers in
+                    handleDropCursorImage(providers: providers)
+                }
+
+                Image(systemName: "trash.circle.fill")
+                    .resizable()
+                    .frame(width: 24, height: 24)
+                    .foregroundColor(Color(nsColor: .lightGray))
+                    .onTapGesture {
+                        showClearCursorAlert = true
+                    }
+                Spacer(minLength: 24)
+                VStack {
+                    HStack {
+                        Text("settings.text.cursorSize")
+                            .frame(minWidth: 56, alignment: .trailing)
+                        Spacer()
+                        Text("W:")
+                        Stepper(value: $cursorWidth) {
+                            TextField(
+                                "Width",
+                                value: $cursorWidth,
+                                formatter: GraphicsView.number,
+                                onCommit: {
+                                    Task { @MainActor in
+                                        NSApp.keyWindow?.makeFirstResponder(nil)
+                                    }
+                                })
+                        }
+                        Text("H:")
+                        Stepper(value: $cursorHeight) {
+                            TextField(
+                                "Height",
+                                value: $cursorHeight,
+                                formatter: GraphicsView.number,
+                                onCommit: {
+                                    Task { @MainActor in
+                                        NSApp.keyWindow?.makeFirstResponder(nil)
+                                    }
+                                })
+                        }
+                    }
+                    HStack {
+                        Text("settings.text.cursorHotSpot")
+                            .frame(minWidth: 56, alignment: .trailing)
+                        Spacer()
+                        Text("X:")
+                        Stepper(value: $cursorHotSpotX) {
+                            TextField(
+                                "X",
+                                value: $cursorHotSpotX,
+                                formatter: GraphicsView.number,
+                                onCommit: {
+                                    Task { @MainActor in
+                                        NSApp.keyWindow?.makeFirstResponder(nil)
+                                    }
+                                })
+                        }
+                        Text("Y:")
+                        Stepper(value: $cursorHotSpotY) {
+                            TextField(
+                                "Y",
+                                value: $cursorHotSpotY,
+                                formatter: GraphicsView.number,
+                                onCommit: {
+                                    Task { @MainActor in
+                                        NSApp.keyWindow?.makeFirstResponder(nil)
+                                    }
+                                })
+                        }
+                    }
+                }
+                .disabled(cursorImage == nil)
+            } else {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 4)
+                        .stroke(style: StrokeStyle(lineWidth: 2, dash: [10, 5]))
+                        .foregroundColor(Color(nsColor: .lightGray))
+                    HStack {
+                        Image(systemName: "plus")
+                            .resizable()
+                            .frame(width: 20, height: 20)
+                            .foregroundColor(Color(nsColor: .lightGray))
+                        Spacer()
+                            .frame(width: 16)
+                        Text("settings.text.dropOrChooseCursorImage")
+                    }
+                }
+                .frame(minHeight: 60)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    selectCursorImage()
+                }
+                .onDrop(of: [UTType.png], isTargeted: nil) { providers in
+                    handleDropCursorImage(providers: providers)
+                }
+            }
+        }
+        .task(priority: .userInitiated) {
+            cursorImage = CursorImages.shared.load(bundleID: bundleID)
+            // Since Steppers with nested TextFields don’t work properly with @Binding values,
+            // we store these values in @State variables.
+            cursorWidth = setting.customCursorWidth
+            cursorHeight = setting.customCursorHeight
+            cursorHotSpotX = setting.customCursorHotSpotX
+            // Flip the Y-axis so that the hotspot moves in the same direction as the Stepper arrows
+            cursorHotSpotY = -setting.customCursorHotSpotY
+        }
+        .onChange(of: cursorWidth) { newValue in
+            setting.customCursorWidth = max(0, newValue)
+        }
+        .onChange(of: cursorHeight) { newValue in
+            setting.customCursorHeight = max(0, newValue)
+        }
+        .onChange(of: cursorHotSpotX) { newValue in
+            setting.customCursorHotSpotX = newValue
+        }
+        .onChange(of: cursorHotSpotY) { newValue in
+            setting.customCursorHotSpotY = -newValue
+        }
+        .alert("alert.cursor.clear", isPresented: $showClearCursorAlert) {
+            Button("button.Proceed", role: .destructive) {
+                clearCursorImage()
+            }
+            Button("button.Cancel", role: .cancel) { }
+        }
+    }
+
+    func handleDropCursorImage(providers: [NSItemProvider]) -> Bool {
+        providers.forEach { provider in
+            provider.loadItem(forTypeIdentifier: UTType.png.identifier, options: nil) { item, _ in
+                if let url = item as? URL {
+                    DispatchQueue.main.async {
+                        NSApp.activate(ignoringOtherApps: true)
+                        setNewCursorImage(to: url)
+                    }
+                }
+            }
+        }
+        return true
+    }
+
+    func selectCursorImage() {
+        NSOpenPanel.selectPNG { result in
+            if case .success(let url) = result {
+                setNewCursorImage(to: url)
+            }
+        }
+    }
+
+    func setNewCursorImage(to url: URL) {
+        if let image = NSImage(contentsOfFile: url.path) {
+            CursorImages.shared.save(srcImageUrl: url, for: bundleID)
+            cursorImage = image
+            let rawCursorWidth = Int(image.representations[0].pixelsWide)
+            let rawCursorHeight = Int(image.representations[0].pixelsHigh)
+            if rawCursorWidth > rawCursorHeight {
+                cursorWidth = 32
+                cursorHeight = cursorWidth * rawCursorHeight / rawCursorWidth
+            } else {
+                cursorHeight = 32
+                cursorWidth = cursorHeight * rawCursorWidth / rawCursorHeight
+            }
+            cursorHotSpotX = 0
+            cursorHotSpotY = 0
+        }
+    }
+
+    func clearCursorImage() {
+        CursorImages.shared.clear(bundleID: bundleID)
+        cursorImage = nil
+    }
 }
 
 struct InfoView: View {

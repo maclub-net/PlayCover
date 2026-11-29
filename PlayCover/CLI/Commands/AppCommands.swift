@@ -30,6 +30,9 @@ struct UninstallCommand: ParsableCommand {
     @Flag(name: .long, help: "Keep the app's container data and caches")
     var keepData = false
 
+    @Flag(name: .long, help: "Keep the app's custom cursor image")
+    var keepCursorImage = false
+
     func run() throws {
         let app = CLIAppResolver.require(bundleId)
 
@@ -39,6 +42,7 @@ struct UninstallCommand: ParsableCommand {
         if keepEntitlements { prefs.removeAppEntitlements = false }
         if keepPlayChain { prefs.removePlayChain = false }
         if keepData { prefs.clearAppData = false }
+        if keepCursorImage { prefs.removeCursorImage = false }
 
         CLIOut.line("Uninstalling \(app.name)...")
         CLIContext.waitForCompletion { done in
@@ -78,6 +82,11 @@ struct LaunchCommand: ParsableCommand {
 
         CLIContext.waitForCompletion { done in
             Task {
+                // CLI mode skips the background installation in AppsVM, so
+                // make sure the system frameworks exist before launching.
+                await PlayTools.installOnSystem()
+                await MarketplaceKit.installOnSystem()
+                await DeclaredAgeRangeKit.installOnSystem()
                 await app.launch()
                 done()
             }

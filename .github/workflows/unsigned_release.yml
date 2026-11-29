@@ -1,0 +1,54 @@
+name: Build unsigned release
+on:
+  workflow_dispatch:
+env:
+  CI: true
+jobs:
+  build:
+    runs-on: macos-latest
+    env:
+      GITHUB_ACCESS_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install dependencies
+        shell: bash
+        run: |
+          brew install swiftlint
+          gem install fastlane
+          bundle install
+          pip install setuptools
+          npm install https://github.com/PlayCover/create-dmg
+
+      - name: Set build number
+        shell: bash
+        run: |
+          fastlane run increment_build_number build_number:${{ github.run_number }}
+
+      - name: Fastlane Unsigned
+        shell: bash
+        run: fastlane unsigned
+        env:
+          FASTLANE_XCODEBUILD_SETTINGS_TIMEOUT: 120 # x86 is slooooooow
+      
+      - name: Ad-hoc sign
+        shell: bash
+        run: |
+          codesign -fs- ./output/PlayCover.app/Contents/Frameworks/PlayTools.framework/PlugIns/AKInterface.bundle
+          codesign -fs- ./output/PlayCover.app/Contents/Frameworks/PlayTools.framework
+          codesign -fs- ./output/PlayCover.app/Contents/Frameworks/MarketplaceKit.framework
+          codesign -fs- ./output/PlayCover.app/Contents/Frameworks/DeclaredAgeRange.framework
+          codesign -fs- ./output/PlayCover.app
+
+      - name: Create DMG
+        shell: bash
+        run: |
+          npx create-dmg --no-code-sign ./output/PlayCover.app ./output
+          mv ./output/*.dmg ./output/PlayCover_custom_${{ github.run_number }}.dmg
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: PlayCover_custom_${{ github.run_number }}.dmg
+          path: output/PlayCover_custom_${{ github.run_number }}.dmg

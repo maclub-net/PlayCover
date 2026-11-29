@@ -34,6 +34,7 @@ enum LSApplicationCategoryType: String, CaseIterable {
     }
 }
 
+// swiftlint:disable:next type_body_length
 public class AppInfo {
     public let url: URL
     fileprivate var rawStorage: NSMutableDictionary
@@ -259,6 +260,88 @@ public class AppInfo {
             }
         }
     }
+
+    private lazy var requiresMarketplaceKitKey: String = {
+        "RequiresMarketplaceKit_\(bundleIdentifier)"
+    }()
+
+    var requiresMarketplaceKit: Bool {
+        get {
+            return UserDefaults.standard.bool(forKey: requiresMarketplaceKitKey)
+        }
+        set {
+            if newValue {
+                UserDefaults.standard.set(true, forKey: requiresMarketplaceKitKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: requiresMarketplaceKitKey)
+            }
+        }
+    }
+
+    private lazy var requiresDeclaredAgeRangeKey: String = {
+        "RequiresDeclaredAgeRange_\(bundleIdentifier)"
+    }()
+
+    var requiresDeclaredAgeRange: Bool {
+        get {
+            return UserDefaults.standard.bool(forKey: requiresDeclaredAgeRangeKey)
+        }
+        set {
+            if newValue {
+                UserDefaults.standard.set(true, forKey: requiresDeclaredAgeRangeKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: requiresDeclaredAgeRangeKey)
+            }
+        }
+    }
+
+    lazy var isUnityEngine: Bool = {
+        let unityFramework = self.url.deletingLastPathComponent()
+            .appendingPathComponent("Frameworks")
+            .appendingPathComponent("UnityFramework.framework")
+        if FileManager.default.fileExists(atPath: unityFramework.path) {
+            return true
+        }
+
+        let unityManaged = self.url.deletingLastPathComponent()
+            .appendingPathComponent("Data")
+            .appendingPathComponent("Managed")
+        if FileManager.default.fileExists(atPath: unityManaged.path) {
+            return true
+        }
+
+        return false
+    }()
+
+    lazy var isUnrealEngine: Bool = {
+        let appFolder = self.url.deletingLastPathComponent()
+        let ueFiles: [URL] = [
+            appFolder.appendingPathComponent("ue4commandline.txt"),
+            appFolder.appendingPathComponent("uecommandline.txt"),
+            appFolder.appendingPathComponent("cookeddata")
+        ]
+
+        for ueFile in ueFiles where FileManager.default.fileExists(atPath: ueFile.path) {
+            return true
+        }
+        return false
+    }()
+
+    lazy var isNeoXEngine: Bool = {
+        let neoxXml = self.url.deletingLastPathComponent()
+            .appendingPathComponent("neox.xml")
+        if FileManager.default.fileExists(atPath: neoxXml.path) {
+            return true
+        }
+
+        let neox3Xml = self.url.deletingLastPathComponent()
+            .appendingPathComponent("neox3.xml")
+        if FileManager.default.fileExists(atPath: neox3Xml.path) {
+            return true
+        }
+
+        return false
+    }()
 
     func assert(minimumVersion: Double) {
         if let double = Double(minimumOSVersion) {

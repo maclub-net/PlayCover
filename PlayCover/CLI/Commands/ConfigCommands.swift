@@ -20,6 +20,7 @@ enum CLIConfig {
         "ShowAppStorePopup", "ShowUninstallPopup", "ClearAppDataUninstall",
         "RemoveAppKeymapUninstall", "RemoveAppSettingUninstall",
         "RemoveAppEntitlementsUninstall", "RemovePlayChainUninstall",
+        "RemoveCursorImageUninstall", "ShowLowPowerModeAlert",
         "SUEnableAutomaticChecks", "keyCoverEnabled",
         "promptForKeyCoverPasswordAtLaunch"
     ]

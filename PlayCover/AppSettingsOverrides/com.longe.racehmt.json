@@ -1,0 +1,6 @@
+{
+    "unrealEngineFixFilePath": false,
+    "racingMasterFixFilePath": true,
+    "disableBuiltinMouse": true,
+    "forceQuitAppOnClose": true
+}

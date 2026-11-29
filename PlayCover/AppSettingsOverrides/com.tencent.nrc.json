@@ -1,0 +1,7 @@
+{
+    "disableBuiltinMouse": true,
+    "checkMicPermissionSync": true,
+    "blockSleepSpamming": true,
+    "preventKeyboardBeepSound": true,
+    "createMetalCacheSymlink": true
+}

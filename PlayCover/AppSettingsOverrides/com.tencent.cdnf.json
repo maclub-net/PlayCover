@@ -1,0 +1,7 @@
+{
+    "ignoreUnityKeyboardInitializationError": true,
+    "unityEngineFixKeyboardInput": false,
+    "checkMicPermissionSync": true,
+    "forceUIViewLandscape": true,
+    "forceUIViewLandscapeArgs": ["TCWebViewController"]
+}
