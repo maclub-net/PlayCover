@@ -29,8 +29,18 @@ extension FileManager {
             do {
                 _ = try replaceItemAt(destination, withItemAt: temp)
             } catch {
-                try removeItem(at: destination)
-                try moveItem(at: temp, to: destination)
+                // Never delete the existing item before the replacement is in
+                // place: move it aside, swap, and restore it if that fails.
+                let backup = destination.deletingLastPathComponent()
+                    .appendingPathComponent(".\(destination.lastPathComponent).bak-\(UUID().uuidString)")
+                try moveItem(at: destination, to: backup)
+                do {
+                    try moveItem(at: temp, to: destination)
+                    try? removeItem(at: backup)
+                } catch {
+                    try? moveItem(at: backup, to: destination)
+                    throw error
+                }
             }
         } else {
             try moveItem(at: temp, to: destination)

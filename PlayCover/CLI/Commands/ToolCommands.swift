@@ -21,7 +21,11 @@ struct PlayToolsInstallCommand: ParsableCommand {
         CLIOut.line("Installing PlayTools...")
         CLIContext.waitForCompletion { done in
             Task {
-                await PlayTools.installOnSystem()
+                do {
+                    try await PlayTools.installOnSystem()
+                } catch {
+                    CLIOut.error(error.localizedDescription)
+                }
                 done()
             }
         }
@@ -76,7 +80,9 @@ struct DylibAddCommand: ParsableCommand {
             CLIOut.exit(.badArguments)
         }
         do {
-            try PlayTools.addUserDylib(at: url, bundleIdentifier: app.info.bundleIdentifier, appExecutable: app.executable)
+            try PlayTools.addUserDylib(at: url,
+                                       bundleIdentifier: app.info.bundleIdentifier,
+                                       appExecutable: app.executable)
             CLIOut.line("Added dylib \(url.lastPathComponent)")
             CLIOut.exit(.success)
         } catch {
@@ -98,7 +104,9 @@ struct DylibRemoveCommand: ParsableCommand {
     func run() throws {
         let app = CLIAppResolver.require(bundleId)
         do {
-            try PlayTools.removeUserDylib(named: name, bundleIdentifier: app.info.bundleIdentifier, appExecutable: app.executable)
+            try PlayTools.removeUserDylib(named: name,
+                                          bundleIdentifier: app.info.bundleIdentifier,
+                                          appExecutable: app.executable)
             CLIOut.line("Removed dylib \(name)")
             CLIOut.exit(.success)
         } catch {

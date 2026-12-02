@@ -80,16 +80,27 @@ struct LaunchCommand: ParsableCommand {
         if lldb || lldbTerminal { app.settings.openWithLLDB = true }
         if lldbTerminal { app.settings.openLLDBWithTerminal = true }
 
+        var frameworkError: Error?
         CLIContext.waitForCompletion { done in
             Task {
-                // CLI mode skips the background installation in AppsVM, so
-                // make sure the system frameworks exist before launching.
-                await PlayTools.installOnSystem()
+                do {
+                    // CLI mode skips the background installation in AppsVM, so
+                    // make sure the system frameworks exist before launching.
+                    try await PlayTools.installOnSystem()
+                } catch {
+                    frameworkError = error
+                    done()
+                    return
+                }
                 await MarketplaceKit.installOnSystem()
                 await DeclaredAgeRangeKit.installOnSystem()
                 await app.launch()
                 done()
             }
+        }
+        if let frameworkError {
+            CLIOut.error(frameworkError.localizedDescription)
+            CLIOut.exit(.generalError)
         }
         CLIOut.line("Launched \(app.name)")
         CLIOut.exit(.success)

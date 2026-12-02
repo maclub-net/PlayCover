@@ -46,12 +46,7 @@ struct InstallCommand: ParsableCommand {
         // CLI mode skips the background installation in AppsVM, so make sure
         // PlayTools is on disk before the IPA references it.
         if !noPlayTools {
-            CLIContext.waitForCompletion { done in
-                Task {
-                    await PlayTools.installOnSystem()
-                    done()
-                }
-            }
+            installPlayToolsOrExit()
         }
 
         var resultURL: URL?
@@ -66,9 +61,43 @@ struct InstallCommand: ParsableCommand {
         guard let resultURL = resultURL else {
             CLIOut.exit(.generalError)
         }
+
+        verifyPlayToolsInjection(in: resultURL)
+
         AppsVM.shared.fetchApps()
         CLIOut.line("Installed: \(resultURL.path)")
         CLIOut.exit(.success)
+    }
+
+    private func installPlayToolsOrExit() {
+        CLIContext.waitForCompletion { done in
+            Task {
+                do {
+                    try await PlayTools.installOnSystem()
+                } catch {
+                    CLIOut.error(error.localizedDescription)
+                }
+                done()
+            }
+        }
+        if (try? PlayTools.isInstalled()) != true {
+            CLIOut.error("PlayTools is not installed; aborting install")
+            CLIOut.exit(.generalError)
+        }
+    }
+
+    /// The injection callback reports failures asynchronously; verify the load
+    /// command is present before claiming success.
+    private func verifyPlayToolsInjection(in appURL: URL) {
+        guard !noPlayTools else { return }
+        let infoURL = appURL.appendingPathComponent("Info").appendingPathExtension("plist")
+        let info = AppInfo(contentsOf: infoURL)
+        let executable = try? PlayTools.installedInExec(
+            atURL: appURL.appendingPathComponent(info.executableName))
+        if executable == false {
+            CLIOut.error("PlayTools was not injected into \(appURL.lastPathComponent)")
+            CLIOut.exit(.generalError)
+        }
     }
 }
 

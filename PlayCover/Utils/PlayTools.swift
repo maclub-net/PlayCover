@@ -3,8 +3,33 @@
 //  PlayCover
 //
 
+// swiftlint:disable file_length
 import Foundation
+import Darwin
 import injection
+
+enum PlayToolsInstallError: LocalizedError {
+    case missingBundledFramework(URL)
+    case invalidFramework(URL)
+    case lockUnavailable(URL)
+    case installFailed(Error)
+    case injectionFailed(URL)
+
+    var errorDescription: String? {
+        switch self {
+        case .missingBundledFramework(let url):
+            return "Bundled PlayTools.framework is missing at \(url.path)"
+        case .invalidFramework(let url):
+            return "PlayTools.framework is invalid or incomplete at \(url.path)"
+        case .lockUnavailable(let url):
+            return "Could not lock \(url.path) while installing PlayTools"
+        case .installFailed(let error):
+            return "Could not install PlayTools: \(error.localizedDescription)"
+        case .injectionFailed(let url):
+            return "Could not inject PlayTools into \(url.lastPathComponent)"
+        }
+    }
+}
 
 // This has so many functionality in it that 250 lines is darn near impossible
 // swiftlint:disable:next type_body_length
@@ -17,10 +42,6 @@ class PlayTools {
         .appendingPathExtension("framework")
     private static let playToolsPath = playToolsFramework
         .appendingPathComponent("PlayTools")
-    private static let akInterfacePath = playToolsFramework
-        .appendingPathComponent("PlugIns")
-        .appendingPathComponent("AKInterface")
-        .appendingPathExtension("bundle")
     private static let bundledPlayToolsFramework = Bundle.main.bundleURL
         .appendingPathComponent("Contents")
         .appendingPathComponent("Frameworks")
@@ -45,31 +66,78 @@ class PlayTools {
         return playCoverPath
     }
 
-    static func installOnSystem() async {
-        do {
-            Log.shared.log("Installing PlayTools")
+    static func installOnSystem() async throws {
+        let fileManager = FileManager.default
+        Log.shared.log("Installing PlayTools")
 
-            // Check if Frameworks folder exists, if not, create it
-            if !FileManager.default.fileExists(atPath: frameworksURL.path) {
-                try FileManager.default.createDirectory(
-                    atPath: frameworksURL.path,
-                    withIntermediateDirectories: true,
-                    attributes: [:])
+        guard fileManager.fileExists(atPath: bundledPlayToolsFramework.path) else {
+            throw PlayToolsInstallError.missingBundledFramework(bundledPlayToolsFramework)
+        }
+        guard try isValidFramework(at: bundledPlayToolsFramework) else {
+            throw PlayToolsInstallError.invalidFramework(bundledPlayToolsFramework)
+        }
+
+        // Check if Frameworks folder exists, if not, create it
+        if !fileManager.fileExists(atPath: frameworksURL.path) {
+            try fileManager.createDirectory(atPath: frameworksURL.path,
+                                            withIntermediateDirectories: true,
+                                            attributes: [:])
+        }
+
+        // Serialize GUI and CLI installs so two processes never swap at once.
+        let lockPath = frameworksURL.appendingPathComponent(".playtools-install.lock").path
+        let lockFD = open(lockPath, O_CREAT | O_RDWR, S_IRUSR | S_IWUSR)
+        guard lockFD >= 0 else {
+            throw PlayToolsInstallError.lockUnavailable(frameworksURL)
+        }
+        defer {
+            flock(lockFD, LOCK_UN)
+            close(lockFD)
+        }
+        while flock(lockFD, LOCK_EX) != 0 {
+            if errno == EINTR {
+                continue
             }
+            throw PlayToolsInstallError.lockUnavailable(frameworksURL)
+        }
 
-            // Install version of PlayTools bundled with PlayCover
-            Log.shared.log("Copying PlayTools to Frameworks")
-            try FileManager.default.replaceItemAtomically(at: playToolsFramework,
-                                                          with: bundledPlayToolsFramework)
+        // replaceItemAtomically stages a sibling copy and only swaps it in once
+        // the copy has completed, so an existing install stays intact until the
+        // new framework is fully on disk.
+        Log.shared.log("Copying PlayTools to Frameworks")
+        do {
+            try fileManager.replaceItemAtomically(at: playToolsFramework,
+                                                  with: bundledPlayToolsFramework)
         } catch {
-            Log.shared.error(error)
+            throw PlayToolsInstallError.installFailed(error)
+        }
+
+        guard try isValidFramework(at: playToolsFramework) else {
+            throw PlayToolsInstallError.invalidFramework(playToolsFramework)
         }
     }
 
     static func installOnSystemInBackground() {
         Task(priority: .background) {
-            await installOnSystem()
+            do {
+                try await installOnSystem()
+            } catch {
+                Log.shared.error(error)
+            }
         }
+    }
+
+    static func isValidFramework(at framework: URL) throws -> Bool {
+        let binary = framework.appendingPathComponent("PlayTools")
+        let akInterface = framework
+            .appendingPathComponent("PlugIns")
+            .appendingPathComponent("AKInterface")
+            .appendingPathExtension("bundle")
+        guard FileManager.default.fileExists(atPath: binary.path),
+              FileManager.default.fileExists(atPath: akInterface.path) else {
+            return false
+        }
+        return try Macho.isMachoValidArch(binary)
     }
 
     static func installInIPA(_ exec: URL) async throws {
@@ -81,19 +149,21 @@ class PlayTools {
                            backup: false,
                            injectPath: playToolsPath.path,
                            finishHandle: { result in
-            if result {
-                do {
-                    let payload = exec.deletingLastPathComponent()
-                    try installPluginInIPA(payload)
+            guard result else {
+                Log.shared.error(PlayToolsInstallError.injectionFailed(exec))
+                return
+            }
+            do {
+                let payload = exec.deletingLastPathComponent()
+                try installPluginInIPA(payload)
 
-                    let info = AppInfo(contentsOf: payload.appendingPathComponent("Info")
-                                                          .appendingPathExtension("plist"))
-                    try syncUserDylibs(bundleIdentifier: info.bundleIdentifier, into: exec)
+                let info = AppInfo(contentsOf: payload.appendingPathComponent("Info")
+                                                      .appendingPathExtension("plist"))
+                try syncUserDylibs(bundleIdentifier: info.bundleIdentifier, into: exec)
 
-                    try Shell.signApp(exec)
-                } catch {
-                    Log.shared.error(error)
-                }
+                try Shell.signApp(exec)
+            } catch {
+                Log.shared.error(error)
             }
         })
     }
@@ -177,32 +247,34 @@ class PlayTools {
                            backup: false,
                            injectPath: "@executable_path/Frameworks/PlayTools.dylib",
                            finishHandle: { result in
-            if result {
-                Task(priority: .background) {
-                    do {
-                        if !FileManager.default.fileExists(atPath: payload.appendingPathComponent("Frameworks").path) {
-                            try FileManager.default.createDirectory(
-                                at: payload.appendingPathComponent("Frameworks"),
-                                withIntermediateDirectories: true)
-                        }
-
-                        let libraryTarget = payload.appendingPathComponent("Frameworks")
-                            .appendingPathComponent("PlayTools")
-                            .appendingPathExtension("dylib")
-
-                        let tools = bundledPlayToolsFramework
-                            .appendingPathComponent("PlayTools")
-
-                        if FileManager.default.fileExists(atPath: libraryTarget.path) {
-                            try FileManager.default.removeItem(at: libraryTarget)
-                        }
-                        try FileManager.default.copyItem(at: tools, to: libraryTarget)
-
-                        try libraryTarget.fixExecutable()
-                        try installPluginInIPA(payload)
-                    } catch {
-                        Log.shared.error(error)
+            guard result else {
+                Log.shared.error(PlayToolsInstallError.injectionFailed(exec))
+                return
+            }
+            Task(priority: .background) {
+                do {
+                    if !FileManager.default.fileExists(atPath: payload.appendingPathComponent("Frameworks").path) {
+                        try FileManager.default.createDirectory(
+                            at: payload.appendingPathComponent("Frameworks"),
+                            withIntermediateDirectories: true)
                     }
+
+                    let libraryTarget = payload.appendingPathComponent("Frameworks")
+                        .appendingPathComponent("PlayTools")
+                        .appendingPathExtension("dylib")
+
+                    let tools = bundledPlayToolsFramework
+                        .appendingPathComponent("PlayTools")
+
+                    if FileManager.default.fileExists(atPath: libraryTarget.path) {
+                        try FileManager.default.removeItem(at: libraryTarget)
+                    }
+                    try FileManager.default.copyItem(at: tools, to: libraryTarget)
+
+                    try libraryTarget.fixExecutable()
+                    try installPluginInIPA(payload)
+                } catch {
+                    Log.shared.error(error)
                 }
             }
         })
@@ -256,9 +328,7 @@ class PlayTools {
     }
 
     static func isInstalled() throws -> Bool {
-        try FileManager.default.fileExists(atPath: playToolsPath.path)
-            && FileManager.default.fileExists(atPath: akInterfacePath.path)
-            && Macho.isMachoValidArch(playToolsPath)
+        try isValidFramework(at: playToolsFramework)
     }
 
     // User plugins loading
