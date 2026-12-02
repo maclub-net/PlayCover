@@ -15,6 +15,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // GUI startup owns the implicit framework installs; CLI commands call
+        // the same APIs explicitly when they need them.
+        PlayTools.installOnSystemInBackground()
+        MarketplaceKit.installOnSystemInBackground()
+        DeclaredAgeRangeKit.installOnSystemInBackground()
         UpdateScheme.checkForUpdate()
 
         UserDefaults.standard.register(
