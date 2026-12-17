@@ -34,13 +34,13 @@ struct SourceListCommand: ParsableCommand {
     var json = false
 
     func run() throws {
-        let vm = StoreVM.shared
+        let storeVM = StoreVM.shared
         if json {
-            CLIOut.json(vm.sourcesList.map {
+            CLIOut.json(storeVM.sourcesList.map {
                 CLISourceDescription(id: $0.id.uuidString, source: $0.source, enabled: $0.isEnabled)
             })
         } else {
-            for source in vm.sourcesList {
+            for source in storeVM.sourcesList {
                 CLIOut.line("[\(source.isEnabled ? "x" : " ")] \(source.source)  (\(source.status))")
             }
         }

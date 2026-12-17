@@ -57,8 +57,8 @@ struct PlayCoverCLI: ParsableCommand {
 enum CLIAppResolver {
     /// Refreshes the app list and blocks until the refresh finished.
     static func fetchApps() -> [PlayApp] {
-        let vm = AppsVM.shared
-        vm.fetchApps()
+        let appsVM = AppsVM.shared
+        appsVM.fetchApps()
         CLIContext.waitForCompletion { done in
             Task { @MainActor in
                 while AppsVM.shared.updatingApps {

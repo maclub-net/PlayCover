@@ -180,7 +180,10 @@ struct KeymapImportCommand: ParsableCommand {
         }
 
         if keymap.bundleIdentifier != bundleId && !force {
-            CLIOut.error("Bundle ID mismatch: keymap has '\(keymap.bundleIdentifier)', app is '\(bundleId)'. Use --force to override.")
+            CLIOut.error(
+                "Bundle ID mismatch: keymap has '\(keymap.bundleIdentifier)', app is '\(bundleId)'. "
+                    + "Use --force to override."
+            )
             CLIOut.exit(.verificationFailed)
         }
 

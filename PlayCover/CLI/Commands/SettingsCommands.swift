@@ -97,40 +97,25 @@ struct SettingsSetCommand: ParsableCommand {
             CLIOut.exit(.badArguments)
         }
 
-        switch fieldType {
-        case .bool:
-            guard let parsed = CLIAppSettings.parseBool(value) else {
-                CLIOut.error("Expected a boolean (true/false) for \(key)")
-                CLIOut.exit(.badArguments)
-            }
-            dict[key] = parsed
-        case .int:
-            guard let parsed = Int(value) else {
-                CLIOut.error("Expected an integer for \(key)")
-                CLIOut.exit(.badArguments)
-            }
-            dict[key] = parsed
-        case .float, .double:
-            guard let parsed = Double(value) else {
-                CLIOut.error("Expected a number for \(key)")
-                CLIOut.exit(.badArguments)
-            }
-            dict[key] = parsed
-        case .string:
-            dict[key] = value
-        case .stringArray:
-            CLIOut.error("\(key) is an array; use 'settings extra set'")
-            CLIOut.exit(.badArguments)
-        case .unsupported:
-            CLIOut.error("Setting \(key) (type \(String(describing: current))) is not supported by the CLI")
-            CLIOut.exit(.badArguments)
-        }
+        dict[key] = CLIAppSettings.parseValue(
+            value,
+            for: key,
+            fieldType: fieldType,
+            current: current,
+            allowStringArray: false
+        )
 
         let newSettings = try CLIAppSettings.settings(AppSettingsData.self, from: dict)
         app.settings.settings = newSettings
 
-        // The metalHUD didSet side effect only fires on direct mutation,
-        // not on wholesale struct replacement — apply it explicitly.
+        applyMetalHUDSideEffectIfNeeded(dict: dict)
+        CLIOut.line("\(key) = \(CLIAppSettings.display(dict[key]))")
+        CLIOut.exit(.success)
+    }
+
+    // The metalHUD didSet side effect only fires on direct mutation,
+    // not on wholesale struct replacement — apply it explicitly.
+    private func applyMetalHUDSideEffectIfNeeded(dict: [String: Any]) {
         if key == "metalHUD", let enabled = dict[key] as? Bool {
             do {
                 try Shell.setMetalHUD(bundleId, enabled: enabled)
@@ -139,9 +124,6 @@ struct SettingsSetCommand: ParsableCommand {
                 CLIOut.exit(.generalError)
             }
         }
-
-        CLIOut.line("\(key) = \(CLIAppSettings.display(dict[key]))")
-        CLIOut.exit(.success)
     }
 }
 
@@ -246,37 +228,13 @@ struct SettingsExtraSetCommand: ParsableCommand {
             CLIOut.exit(.badArguments)
         }
 
-        switch fieldType {
-        case .bool:
-            guard let parsed = CLIAppSettings.parseBool(value) else {
-                CLIOut.error("Expected a boolean (true/false) for \(key)")
-                CLIOut.exit(.badArguments)
-            }
-            dict[key] = parsed
-        case .int:
-            guard let parsed = Int(value) else {
-                CLIOut.error("Expected an integer for \(key)")
-                CLIOut.exit(.badArguments)
-            }
-            dict[key] = parsed
-        case .float, .double:
-            guard let parsed = Double(value) else {
-                CLIOut.error("Expected a number for \(key)")
-                CLIOut.exit(.badArguments)
-            }
-            dict[key] = parsed
-        case .string:
-            dict[key] = value
-        case .stringArray:
-            guard let parsed = CLIAppSettings.parseStringArray(value) else {
-                CLIOut.error("Expected a comma-separated list or JSON array for \(key)")
-                CLIOut.exit(.badArguments)
-            }
-            dict[key] = parsed
-        case .unsupported:
-            CLIOut.error("Extended setting \(key) is not supported by the CLI")
-            CLIOut.exit(.badArguments)
-        }
+        dict[key] = CLIAppSettings.parseValue(
+            value,
+            for: key,
+            fieldType: fieldType,
+            current: dict[key],
+            allowStringArray: true
+        )
 
         app.settings.extraSettings = try CLIAppSettings.settings(ExtraAppSettingsData.self, from: dict)
         CLIOut.line("\(key) = \(CLIAppSettings.display(dict[key]))")
@@ -315,6 +273,68 @@ enum CLIAppSettings {
             }
         }
         return nil
+    }
+
+    static func parseValue(
+        _ value: String,
+        for key: String,
+        fieldType: FieldType,
+        current: Any?,
+        allowStringArray: Bool
+    ) -> Any {
+        switch fieldType {
+        case .bool: return parseBoolValue(value, key: key)
+        case .int: return parseIntValue(value, key: key)
+        case .float, .double: return parseNumberValue(value, key: key)
+        case .string: return value
+        case .stringArray: return parseArrayValue(value, key: key, allowStringArray: allowStringArray)
+        case .unsupported: unsupportedExit(key: key, current: current, allowStringArray: allowStringArray)
+        }
+    }
+
+    private static func parseBoolValue(_ value: String, key: String) -> Bool {
+        guard let parsed = parseBool(value) else {
+            CLIOut.error("Expected a boolean (true/false) for \(key)")
+            CLIOut.exit(.badArguments)
+        }
+        return parsed
+    }
+
+    private static func parseIntValue(_ value: String, key: String) -> Int {
+        guard let parsed = Int(value) else {
+            CLIOut.error("Expected an integer for \(key)")
+            CLIOut.exit(.badArguments)
+        }
+        return parsed
+    }
+
+    private static func parseNumberValue(_ value: String, key: String) -> Double {
+        guard let parsed = Double(value) else {
+            CLIOut.error("Expected a number for \(key)")
+            CLIOut.exit(.badArguments)
+        }
+        return parsed
+    }
+
+    private static func parseArrayValue(_ value: String, key: String, allowStringArray: Bool) -> [String] {
+        guard allowStringArray else {
+            CLIOut.error("\(key) is an array; use 'settings extra set'")
+            CLIOut.exit(.badArguments)
+        }
+        guard let parsed = parseStringArray(value) else {
+            CLIOut.error("Expected a comma-separated list or JSON array for \(key)")
+            CLIOut.exit(.badArguments)
+        }
+        return parsed
+    }
+
+    private static func unsupportedExit(key: String, current: Any?, allowStringArray: Bool) -> Never {
+        if allowStringArray {
+            CLIOut.error("Extended setting \(key) is not supported by the CLI")
+        } else {
+            CLIOut.error("Setting \(key) (type \(String(describing: current))) is not supported by the CLI")
+        }
+        CLIOut.exit(.badArguments)
     }
 
     static func parseBool(_ value: String) -> Bool? {

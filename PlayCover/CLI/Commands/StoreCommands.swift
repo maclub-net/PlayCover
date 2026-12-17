@@ -24,8 +24,8 @@ struct StoreListCommand: ParsableCommand {
     var json = false
 
     func run() throws {
-        let vm = StoreVM.shared
-        vm.resolveSources()
+        let storeVM = StoreVM.shared
+        storeVM.resolveSources()
         CLIContext.waitForCompletion { done in
             Task {
                 await StoreVM.shared.awaitResolveSources()
@@ -33,10 +33,10 @@ struct StoreListCommand: ParsableCommand {
             }
         }
 
-        var apps = vm.sourcesApps
+        var apps = storeVM.sourcesApps
         if let source = source {
-            if let src = vm.sourcesList.first(where: { $0.source == source }),
-               let json = vm.sourcesData.first(where: { $0.id == src.id }) {
+            if let src = storeVM.sourcesList.first(where: { $0.source == source }),
+               let json = storeVM.sourcesData.first(where: { $0.id == src.id }) {
                 apps = json.data
             } else {
                 apps = []

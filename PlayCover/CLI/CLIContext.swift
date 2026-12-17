@@ -135,20 +135,21 @@ final class CLIProgressRenderer {
         }
     }
 
+    private static let stepNames: [String: String] = [
+        "playapp.install.unzip": "Extracting IPA",
+        "playapp.install.createWrapper": "Creating app wrapper",
+        "playapp.install.installPlayTools": "Installing PlayTools",
+        "playapp.install.signing": "Signing app",
+        "playapp.install.addToLib": "Adding to library",
+        "playapp.install.copy": "Preparing",
+        "playapp.download.downloading": "Downloading",
+        "playapp.download.integrityCheck": "Verifying checksum",
+        "playapp.progress.finished": "Finished",
+        "playapp.progress.failed": "Failed",
+        "playapp.progress.canceled": "Canceled"
+    ]
+
     static func friendlyName(for raw: String) -> String {
-        switch raw {
-        case "playapp.install.unzip": return "Extracting IPA"
-        case "playapp.install.createWrapper": return "Creating app wrapper"
-        case "playapp.install.installPlayTools": return "Installing PlayTools"
-        case "playapp.install.signing": return "Signing app"
-        case "playapp.install.addToLib": return "Adding to library"
-        case "playapp.install.copy": return "Preparing"
-        case "playapp.download.downloading": return "Downloading"
-        case "playapp.download.integrityCheck": return "Verifying checksum"
-        case "playapp.progress.finished": return "Finished"
-        case "playapp.progress.failed": return "Failed"
-        case "playapp.progress.canceled": return "Canceled"
-        default: return raw
-        }
+        stepNames[raw] ?? raw
     }
 }
