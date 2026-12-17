@@ -8,6 +8,8 @@ on:
       - "*"
 env:
   CI: true
+  TEAM_ID: AUX4734NLT
+  SIGN_IDENTITY: "Developer ID Application: Ningbo Singka Network Technology Co., Ltd. (AUX4734NLT)"
 jobs:
   build:
     runs-on: macos-latest
@@ -24,25 +26,83 @@ jobs:
       - name: Install dependencies
         shell: bash
         run: |
-          brew install swiftlint
-          gem install fastlane
-          bundle install
-          pip install setuptools
+          brew install carthage
+          pip3 install setuptools
           npm install https://github.com/PlayCover/create-dmg
 
-      - name: Fastlane Release
+      - name: Update Carthage dependencies
         shell: bash
-        run: fastlane release
-        env:
-          MATCH_GIT_BASIC_AUTHORIZATION: ${{ secrets.MATCH_GIT_BASIC_AUTHORIZATION }}
-          MATCH_PASSWORD: ${{ secrets.MATCH_PASSWORD }}
-          FASTLANE_XCODEBUILD_SETTINGS_TIMEOUT: 120 # x86 is slooooooow
+        run: carthage update --use-xcframeworks
 
-      - name: Exract API_KEY
+      - name: Import signing certificate
         shell: bash
-        run: 'echo "$API_KEY" > apikey.json'
         env:
-          API_KEY: ${{secrets.APPLE_API_KEY_JSON}}
+          BUILD_CERTIFICATE_BASE64: ${{ secrets.BUILD_CERTIFICATE_BASE64 }}
+          P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
+        run: |
+          CERTIFICATE_PATH="$RUNNER_TEMP/build_certificate.p12"
+          KEYCHAIN_PATH="$RUNNER_TEMP/app-signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -base64 24)"
+          printf '%s' "$BUILD_CERTIFICATE_BASE64" | base64 -D -o "$CERTIFICATE_PATH"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security import "$CERTIFICATE_PATH" -P "$P12_PASSWORD" -A \
+            -T /usr/bin/codesign -T /usr/bin/security -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security list-keychains -d user -s "$KEYCHAIN_PATH" $(security list-keychains -d user | tr -d '"')
+
+      - name: Extract API_KEY
+        shell: bash
+        env:
+          API_KEY: ${{ secrets.APPLE_API_KEY_JSON }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          data = json.loads(os.environ["API_KEY"])
+          with open("apikey.p8", "w") as f:
+              f.write(data["key"])
+          with open("key_id.txt", "w") as f:
+              f.write(data["key_id"])
+          with open("issuer_id.txt", "w") as f:
+              f.write(data["issuer_id"])
+          PY
+
+      - name: Build Archive
+        shell: bash
+        run: |
+          xcodebuild -project PlayCover.xcodeproj -scheme PlayCover -configuration Release \
+            -archivePath "$RUNNER_TEMP/PlayCover.xcarchive" archive \
+            FASTLANE=1 \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY="Developer ID Application" \
+            DEVELOPMENT_TEAM="$TEAM_ID" \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            ENABLE_HARDENED_RUNTIME=YES
+
+      - name: Export App
+        shell: bash
+        run: |
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key><string>developer-id</string>
+            <key>signingStyle</key><string>manual</string>
+            <key>teamID</key><string>${TEAM_ID}</string>
+            <key>signingCertificate</key><string>Developer ID Application</string>
+            <key>destination</key><string>export</string>
+          </dict>
+          </plist>
+          EOF
+          rm -rf output
+          mkdir -p output
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/PlayCover.xcarchive" \
+            -exportPath output \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist"
+          codesign --verify --deep --strict --verbose=2 output/PlayCover.app
 
       - name: Create DMG
         shell: bash
@@ -50,16 +110,30 @@ jobs:
           npx create-dmg ./output/PlayCover.app ./output
           mv ./output/*.dmg ./output/PlayCover_${{ env.TAG_NAME }}.dmg
 
-      - name: Notarize DMG
-        continue-on-error: true
+      - name: Sign DMG
         shell: bash
         run: |
-          fastlane notarize_dmg package:output/PlayCover_${{ env.TAG_NAME }}.dmg
+          codesign --force --timestamp --sign "$SIGN_IDENTITY" "output/PlayCover_${TAG_NAME}.dmg"
 
+      - name: Notarize DMG
+        shell: bash
+        run: |
+          xcrun notarytool submit "output/PlayCover_${TAG_NAME}.dmg" \
+            --key apikey.p8 \
+            --key-id "$(cat key_id.txt)" \
+            --issuer "$(cat issuer_id.txt)" \
+            --wait
+          xcrun stapler staple "output/PlayCover_${TAG_NAME}.dmg"
+          xcrun stapler validate "output/PlayCover_${TAG_NAME}.dmg"
 
       - name: Clean Up
+        if: always()
         shell: bash
-        run: rm apikey.json
+        run: |
+          rm -f apikey.p8 key_id.txt issuer_id.txt "$RUNNER_TEMP/build_certificate.p12"
+          if [ -f "$RUNNER_TEMP/app-signing.keychain-db" ]; then
+            security delete-keychain "$RUNNER_TEMP/app-signing.keychain-db" || true
+          fi
 
       - name: Upload Artifact
         uses: actions/upload-artifact@v7
