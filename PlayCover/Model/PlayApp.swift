@@ -344,6 +344,7 @@ extension PlayApp {
         AppsVM.shared.fetchApps()
     }
 
+    // swiftlint:disable cyclomatic_complexity
     func setup() {
         if settings.extraSettings.unrealEngineFixFilePath {
             applyUnrealEngineFilePathPatch()
@@ -375,7 +376,16 @@ extension PlayApp {
         if settings.extraSettings.wowslegendsFixFilePath {
             applyWowsLegendsFilePathPatch()
         }
+        if settings.extraSettings.forceSetRequiresFullScreen {
+            info.requiresFullScreen = true
+            do {
+                try info.write()
+            } catch {
+                Log.shared.error(error)
+            }
+        }
     }
+    // swiftlint:enable cyclomatic_complexity
 
     func sign() {
         do {
@@ -573,8 +583,8 @@ extension PlayApp {
         // Replace '/var/' with '/User'
         let success = Macho.patch(
             url: executable,
-            bytesToFind: Data([0x2F, 0x00, 0x76, 0x00, 0x61, 0x00, 0x72, 0x00, 0x2F, 0x00, 0x00, 0x00]),
-            bytesToWrite: Data([0x2F, 0x00, 0x55, 0x00, 0x73, 0x00, 0x65, 0x00, 0x72, 0x00, 0x00, 0x00])
+            bytesToFind: Data([0x00, 0x00, 0x2F, 0x00, 0x76, 0x00, 0x61, 0x00, 0x72, 0x00, 0x2F, 0x00, 0x00, 0x00]),
+            bytesToWrite: Data([0x00, 0x00, 0x2F, 0x00, 0x55, 0x00, 0x73, 0x00, 0x65, 0x00, 0x72, 0x00, 0x00, 0x00])
         )
         print("Applying Unreal Engine file path patch... success: \(success)")
     }
@@ -661,13 +671,24 @@ extension PlayApp {
     }
 
     func applyJinChanChanMicrophonePatch() {
+        let unityFramework = url.appendingPathComponent("Frameworks")
+            .appendingPathComponent("UnityFramework.framework")
+            .appendingPathComponent("UnityFramework")
+
         // Force UnityEngine.Application.HasUserAuthorization(Microphone) to return true
         let success = Macho.patch(
-            url: executable,
-            bytesToFind: Data([0x7F, 0x0A, 0x00, 0x71, 0x93, 0x02, 0x88, 0x1A, 0xE0, 0x03, 0x13, 0xAA]),
+            url: unityFramework,
+            bytesToFind: Data([0x64, 0x1A, 0x42, 0x7A, 0x93, 0x02, 0x88, 0x1A, 0xE0, 0x03, 0x13, 0xAA]),
             bytesToWrite: Data([0x20, 0x00, 0x80, 0xD2]),
             writeOffset: 8
         )
+        if success {
+            do {
+                try Shell.signMacho(unityFramework)
+            } catch {
+                print(error)
+            }
+        }
         print("Applying JinChanChan microphone patch... success: \(success)")
     }
 

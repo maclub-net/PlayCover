@@ -1085,6 +1085,14 @@ struct ExtrasView: View {
                         Spacer()
                     }
                 }
+                if shouldShow("forceSetRequiresFullScreen", settings.forceSetRequiresFullScreen) {
+                    HStack {
+                        Toggle("settings.toggle.forceSetRequiresFullScreen",
+                               isOn: $settings.forceSetRequiresFullScreen)
+                            .help("settings.toggle.forceSetRequiresFullScreen.help")
+                        Spacer()
+                    }
+                }
                 if shouldShow("disableAllAlertDialogs", settings.disableAllAlertDialogs) {
                     HStack {
                         Toggle("settings.toggle.disableAllAlertDialogs",
@@ -1354,16 +1362,6 @@ struct ExtrasView: View {
                                isOn: $settings.bypassOnDemandResources)
                             .help("settings.toggle.bypassOnDemandResources.help")
                         Spacer()
-                    }
-                }
-                if app.info.isUnityEngine {
-                    if shouldShow("skipUsercentricsConsentBanner", settings.skipUsercentricsConsentBanner) {
-                        HStack {
-                            Toggle("settings.toggle.skipUsercentricsConsentBanner",
-                                   isOn: $settings.skipUsercentricsConsentBanner)
-                                .help("settings.toggle.skipUsercentricsConsentBanner.help")
-                            Spacer()
-                        }
                     }
                 }
 
