@@ -39,67 +39,64 @@ class DownloadApp {
     func start() {
         if installVM.inProgress {
             Log.shared.error(PlayCoverError.waitInstallation)
-        } else {
-            if let app = app, PlayApp.PROHIBITED_APPS.contains(app.bundleID) {
-                if CLIContext.isCLI {
-                    CLIOut.error("\(app.name) is prohibited and cannot be downloaded.")
-                    return
-                }
-                let alert = NSAlert()
-                alert.messageText = NSLocalizedString("alert.error", comment: "")
-                alert.informativeText = String(
-                    format: NSLocalizedString("error.appProhibited", comment: ""),
-                    arguments: [app.name]
-                )
-                alert.alertStyle = .warning
-                alert.addButton(withTitle: NSLocalizedString("Ok", comment: ""))
-                alert.addButton(withTitle: NSLocalizedString("alert.download.downloadAnyway", comment: ""))
-                if alert.runModal() == .alertFirstButtonReturn {
-                    return
-                }
+            return
+        }
+        guard confirmProhibitedApp(), confirmWarning(), let url = url else { return }
+        let ipa = IPA(url: url)
+        Task {
+            var officialMacOS = false
+            if let app = app {
+                officialMacOS = await ipa.checkOfficialMacOS(app: IPA.Application.store(app))
             }
-
-            if let warningMessage = warning, let app = app {
-                if CLIContext.isCLI {
-                    CLIOut.line("Warning: \(app.name) — \(warningMessage); proceeding anyway.")
-                } else {
-                    let alert = NSAlert()
-                    alert.messageText = NSLocalizedString(warningMessage, comment: "")
-                    alert.informativeText = String(
-                        format: NSLocalizedString("alert.install.anyway", comment: ""),
-                        arguments: [app.name]
-                    )
-                    alert.alertStyle = .warning
-                    alert.addButton(withTitle: NSLocalizedString("button.Yes", comment: ""))
-                    alert.addButton(withTitle: NSLocalizedString("button.No", comment: ""))
-
-                    if alert.runModal() == .alertSecondButtonReturn {
-                        return
-                    }
-                }
-            }
-            if let url = url {
-                let ipa = IPA(url: url)
-                Task {
-                    var officialMacOS = false
-                    if let app = app {
-                        officialMacOS = await ipa.checkOfficialMacOS(app: IPA.Application.store(app))
-                    }
-                    if officialMacOS {
-                        cancel()
-                    } else {
-                        if url.isFileURL {
-                            proceedInstall(url, deleteIPA: false)
-                        } else {
-                            let (finalURL, urlIsValid) = NetworkVM.urlAccessible(url: url, popup: true)
-                            if urlIsValid, let newWrappedURL = finalURL {
-                                proceedDownload(newWrappedURL)
-                            }
-                        }
-                    }
+            if officialMacOS {
+                cancel()
+            } else if url.isFileURL {
+                proceedInstall(url, deleteIPA: false)
+            } else {
+                let (finalURL, urlIsValid) = NetworkVM.urlAccessible(url: url, popup: true)
+                if urlIsValid, let newWrappedURL = finalURL {
+                    proceedDownload(newWrappedURL)
                 }
             }
         }
+    }
+
+    @MainActor
+    private func confirmProhibitedApp() -> Bool {
+        guard let app = app, PlayApp.PROHIBITED_APPS.contains(app.bundleID) else { return true }
+        if CLIContext.isCLI {
+            CLIOut.error("\(app.name) is prohibited and cannot be downloaded.")
+            return false
+        }
+        let alert = NSAlert()
+        alert.messageText = NSLocalizedString("alert.error", comment: "")
+        alert.informativeText = String(
+            format: NSLocalizedString("error.appProhibited", comment: ""),
+            arguments: [app.name]
+        )
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: NSLocalizedString("Ok", comment: ""))
+        alert.addButton(withTitle: NSLocalizedString("alert.download.downloadAnyway", comment: ""))
+        return alert.runModal() != .alertFirstButtonReturn
+    }
+
+    @MainActor
+    private func confirmWarning() -> Bool {
+        guard let warningMessage = warning, let app = app else { return true }
+        if CLIContext.isCLI {
+            CLIOut.line("Warning: \(app.name) — \(warningMessage); proceeding anyway.")
+            return true
+        }
+        let alert = NSAlert()
+        alert.messageText = NSLocalizedString(warningMessage, comment: "")
+        alert.informativeText = String(
+            format: NSLocalizedString("alert.install.anyway", comment: ""),
+            arguments: [app.name]
+        )
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: NSLocalizedString("button.Yes", comment: ""))
+        alert.addButton(withTitle: NSLocalizedString("button.No", comment: ""))
+        return alert.runModal() != .alertSecondButtonReturn
     }
 
     func cancel() {

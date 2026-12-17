@@ -124,38 +124,42 @@ public class IPA {
         let supportMacOS: Bool = await checkMacOSCompatibility(appID: appID)
         let showAlert = InstallPreferences.shared.showAppStorePopup
         if showAlert && supportMacOS {
-            let alert = NSAlert()
-            alert.messageText = NSLocalizedString("alert.appstore", comment: "")
-            alert.informativeText = String(
-                format: NSLocalizedString("macos.version", comment: "")
-            )
-            alert.icon = nil
-            alert.showsSuppressionButton = true
-            alert.suppressionButton?.toolTip = NSLocalizedString("alert.supression", comment: "String")
-            alert.alertStyle = .informational
-            alert.addButton(withTitle: NSLocalizedString("alert.install.anyway", comment: ""))
-            alert.addButton(withTitle: NSLocalizedString("alert.open.appstore", comment: ""))
-            alert.addButton(withTitle: NSLocalizedString("button.Cancel", comment: ""))
-            let result = alert.runModal()
-            switch result {
-            case .alertFirstButtonReturn:
-                if let suppressionButton = alert.suppressionButton,
-                   suppressionButton.state == .on {
-                    InstallPreferences.shared.showAppStorePopup = false
-                }
-                return false
-            case .alertSecondButtonReturn:
-                if appID != 0 {
-                    guard let urlApp = URL(string:
-                                            "itms-apps://apps.apple.com/app/id\(appID)")
-                    else {return true}
-                    NSWorkspace.shared.open(urlApp)
-                }
-                return true
-            default:
-                return true
-            }
+            return presentAppStoreAlert(appID: appID)
         }
         return false
+    }
+
+    private func presentAppStoreAlert(appID: Int) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = NSLocalizedString("alert.appstore", comment: "")
+        alert.informativeText = String(
+            format: NSLocalizedString("macos.version", comment: "")
+        )
+        alert.icon = nil
+        alert.showsSuppressionButton = true
+        alert.suppressionButton?.toolTip = NSLocalizedString("alert.supression", comment: "String")
+        alert.alertStyle = .informational
+        alert.addButton(withTitle: NSLocalizedString("alert.install.anyway", comment: ""))
+        alert.addButton(withTitle: NSLocalizedString("alert.open.appstore", comment: ""))
+        alert.addButton(withTitle: NSLocalizedString("button.Cancel", comment: ""))
+        let result = alert.runModal()
+        switch result {
+        case .alertFirstButtonReturn:
+            if let suppressionButton = alert.suppressionButton,
+               suppressionButton.state == .on {
+                InstallPreferences.shared.showAppStorePopup = false
+            }
+            return false
+        case .alertSecondButtonReturn:
+            if appID != 0 {
+                guard let urlApp = URL(string: "itms-apps://apps.apple.com/app/id\(appID)") else {
+                    return true
+                }
+                NSWorkspace.shared.open(urlApp)
+            }
+            return true
+        default:
+            return true
+        }
     }
 }
